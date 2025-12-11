@@ -16,6 +16,7 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
     sendResponseHeader(response, "Main");
     sendButton(response, "Status", "status");
     sendButton(response, "Config", "config");
+    sendButton(response, "Network", "network");
     sendButton(response, "Debug", "debug");
     sendButton(response, "Firmware update", "update");
     sendButton(response, "WiFi reset", "wifi", "r");
@@ -39,6 +40,15 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
     sendTableRow(response, "ESP WiFi Quality", WiFiQuality(WiFi.RSSI()));
     sendTableRow(response, "ESP MAC", WiFi.macAddress());
     sendTableRow(response, "ESP IP",  WiFi.localIP().toString() );
+    sendTableRow(response, "ESP Gateway",  WiFi.gatewayIP().toString() );
+    sendTableRow(response, "ESP Subnet",  WiFi.subnetMask().toString() );
+    sendTableRow(response, "ESP DNS",  WiFi.dnsIP().toString() );
+    response->print("<tr><td>&nbsp;</td><td></td></tr>");
+    sendTableRow(response, "Bridge Mode", config->getBridgeMode() == MODE_TCP_TO_RTU ? "TCP-to-RTU" : "RTU-to-TCP");
+    if (config->getBridgeMode() == MODE_RTU_TO_TCP) {
+      sendTableRow(response, "TCP Target", config->getTcpTargetHost() + ":" + String(config->getTcpTargetPort()));
+      sendTableRow(response, "TCP Target Slave ID", config->getTcpTargetSlaveId());
+    }
 
     sendTableRow(response, "RTU Messages", rtu->getMessageCount());
     sendTableRow(response, "RTU Pending Messages", rtu->pendingRequests());
@@ -83,8 +93,52 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
 
     dbgln("[webserver] GET /config");
     auto *response = request->beginResponseStream("text/html");
-    sendResponseHeader(response, "Modbus TCP");
+    sendResponseHeader(response, "Modbus Config");
     response->print("<form method=\"post\">");
+    response->print("<h3>Bridge Mode</h3>");
+    response->print("<table>"
+      "<tr>"
+        "<td>"
+          "<label for=\"bm\">Operation Mode</label>"
+        "</td>"
+        "<td>");
+    response->printf("<select id=\"bm\" name=\"bm\" data-value=\"%d\">", config->getBridgeMode());
+    response->print("<option value=\"0\">TCP-to-RTU (TCP clients access RTU devices)</option>"
+              "<option value=\"1\">RTU-to-TCP (RTU master accesses TCP devices)</option>"
+            "</select>"
+          "</td>"
+        "</tr>"
+      "</table>"
+      "<p style=\"color:#ffa500;\"><strong>⚠ Changing mode requires reboot!</strong></p>"
+      "<h3>RTU-to-TCP Target (for RTU-to-TCP mode)</h3>");
+    response->print("<table>"
+      "<tr>"
+        "<td>"
+          "<label for=\"th\">Target IP Address</label>"
+        "</td>"
+        "<td>");
+    response->printf("<input type=\"text\" id=\"th\" name=\"th\" placeholder=\"192.168.1.100\" value=\"%s\">", config->getTcpTargetHost().c_str());
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td>"
+          "<label for=\"tpt\">Target TCP Port</label>"
+        "</td>"
+        "<td>");
+    response->printf("<input type=\"number\" min=\"1\" max=\"65535\" id=\"tpt\" name=\"tpt\" value=\"%d\">", config->getTcpTargetPort());
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td>"
+          "<label for=\"ts\">Target Slave ID</label>"
+        "</td>"
+        "<td>");
+    response->printf("<input type=\"number\" min=\"1\" max=\"247\" id=\"ts\" name=\"ts\" value=\"%d\">", config->getTcpTargetSlaveId());
+    response->print("</td>"
+      "</tr>"
+      "</table>"
+      "<p><em>RTU requests to slave ID 200 will be forwarded to this TCP target.</em></p>"
+      "<h3>Modbus TCP</h3>");
     response->print("<table>"
       "<tr>"
         "<td>"
@@ -244,6 +298,30 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
     ADMIN_WEB_PASS;
 
     dbgln("[webserver] POST /config");
+    bool needsReboot = false;
+    if (request->hasParam("bm", true)){
+      auto mode = request->getParam("bm", true)->value().toInt();
+      if (config->getBridgeMode() != (BridgeMode)mode) {
+        config->setBridgeMode((BridgeMode)mode);
+        dbgln("[webserver] saved bridge mode - reboot required");
+        needsReboot = true;
+      }
+    }
+    if (request->hasParam("th", true)){
+      String host = request->getParam("th", true)->value();
+      config->setTcpTargetHost(host);
+      dbgln("[webserver] saved TCP target host: " + host);
+    }
+    if (request->hasParam("tpt", true)){
+      auto port = request->getParam("tpt", true)->value().toInt();
+      config->setTcpTargetPort(port);
+      dbgln("[webserver] saved TCP target port");
+    }
+    if (request->hasParam("ts", true)){
+      auto slaveId = request->getParam("ts", true)->value().toInt();
+      config->setTcpTargetSlaveId(slaveId);
+      dbgln("[webserver] saved TCP target slave ID");
+    }
     if (request->hasParam("tp", true)){
       auto port = request->getParam("tp", true)->value().toInt();
       config->setTcpPort(port);
@@ -308,7 +386,138 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
         dbgln("[webserver] web password not changed");
       }
     }
-    request->redirect("/");    
+    
+    if (needsReboot) {
+      // Show reboot prompt if bridge mode was changed
+      auto *response = request->beginResponseStream("text/html");
+      sendResponseHeader(response, "Reboot Required");
+      response->print("<p class=\"e\">Bridge mode changed! Reboot required to apply changes.</p>");
+      sendButton(response, "Reboot Now", "reboot", "r");
+      sendButton(response, "Back to Home", "/");
+      sendResponseTrailer(response);
+      request->send(response);
+    } else {
+      request->redirect("/");
+    }
+  });
+  server->on("/network", HTTP_GET, [config](AsyncWebServerRequest *request){
+    
+    ADMIN_WEB_PASS;
+
+    dbgln("[webserver] GET /network");
+    auto *response = request->beginResponseStream("text/html");
+    sendResponseHeader(response, "Network Configuration");
+    response->print("<form method=\"post\">");
+    response->print("<h3>IP Configuration</h3>");
+    response->print("<table>"
+      "<tr>"
+        "<td><strong>Use DHCP</strong></td>"
+        "<td>");
+    response->printf("<input type=\"checkbox\" id=\"dhcp\" name=\"dhcp\" style=\"width:auto;margin:0;\" %s>", config->getUseStaticIP() ? "" : "checked");
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td><strong>Static IP</strong></td>"
+        "<td>");
+    response->printf("<input type=\"text\" id=\"sip\" name=\"sip\" placeholder=\"192.168.1.100\" value=\"%s\" pattern=\"^(\\d{1,3}\\.){3}\\d{1,3}$\">", config->getStaticIP().c_str());
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td><strong>Gateway</strong></td>"
+        "<td>");
+    response->printf("<input type=\"text\" id=\"sgw\" name=\"sgw\" placeholder=\"192.168.1.1\" value=\"%s\" pattern=\"^(\\d{1,3}\\.){3}\\d{1,3}$\">", config->getStaticGateway().c_str());
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td><strong>Subnet Mask</strong></td>"
+        "<td>");
+    response->printf("<input type=\"text\" id=\"ssn\" name=\"ssn\" placeholder=\"255.255.255.0\" value=\"%s\" pattern=\"^(\\d{1,3}\\.){3}\\d{1,3}$\">", config->getStaticSubnet().c_str());
+    response->print("</td>"
+      "</tr>"
+      "<tr>"
+        "<td><strong>DNS Server</strong></td>"
+        "<td>");
+    response->printf("<input type=\"text\" id=\"sdns\" name=\"sdns\" placeholder=\"8.8.8.8 (optional)\" value=\"%s\" pattern=\"^(\\d{1,3}\\.){3}\\d{1,3}$\">", config->getStaticDNS().c_str());
+    response->print("</td>"
+      "</tr>"
+      "</table>");
+    response->print("<p style=\"color:#ffc107;\">⚠ Network changes require a reboot to take effect</p>");
+    response->print("<p></p>"
+      "<button>Save Network Configuration</button>"
+      "</form>"
+      "<p></p>");
+    sendButton(response, "Back", "/");
+    response->print("<script>"
+      "const dhcp = document.getElementById('dhcp');"
+      "const inputs = ['sip','sgw','ssn','sdns'];"
+      "dhcp.addEventListener('change', () => {"
+        "inputs.forEach(id => {"
+          "document.getElementById(id).disabled = dhcp.checked;"
+        "});"
+      "});"
+      "dhcp.dispatchEvent(new Event('change'));"
+      "</script>");
+    sendResponseTrailer(response);
+    request->send(response);
+  });
+  server->on("/network", HTTP_POST, [config](AsyncWebServerRequest *request){
+    
+    ADMIN_WEB_PASS;
+
+    dbgln("[webserver] POST /network");
+    bool needsReboot = false;
+    
+    bool useDHCP = request->hasParam("dhcp", true);
+    if (config->getUseStaticIP() == useDHCP) {  // Changed
+      config->setUseStaticIP(!useDHCP);
+      dbgln("[webserver] saved IP mode - reboot required");
+      needsReboot = true;
+    }
+    
+    if (request->hasParam("sip", true)){
+      String ip = request->getParam("sip", true)->value();
+      if (config->getStaticIP() != ip) {
+        config->setStaticIP(ip);
+        dbgln("[webserver] saved static IP");
+        needsReboot = true;
+      }
+    }
+    if (request->hasParam("sgw", true)){
+      String gw = request->getParam("sgw", true)->value();
+      if (config->getStaticGateway() != gw) {
+        config->setStaticGateway(gw);
+        dbgln("[webserver] saved gateway");
+        needsReboot = true;
+      }
+    }
+    if (request->hasParam("ssn", true)){
+      String sn = request->getParam("ssn", true)->value();
+      if (config->getStaticSubnet() != sn) {
+        config->setStaticSubnet(sn);
+        dbgln("[webserver] saved subnet");
+        needsReboot = true;
+      }
+    }
+    if (request->hasParam("sdns", true)){
+      String dns = request->getParam("sdns", true)->value();
+      if (config->getStaticDNS() != dns) {
+        config->setStaticDNS(dns);
+        dbgln("[webserver] saved DNS");
+        needsReboot = true;
+      }
+    }
+    
+    if (needsReboot) {
+      auto *response = request->beginResponseStream("text/html");
+      sendResponseHeader(response, "Reboot Required");
+      response->print("<p class=\"e\">Network settings changed! Reboot required to apply changes.</p>");
+      sendButton(response, "Reboot Now", "reboot", "r");
+      sendButton(response, "Back to Home", "/");
+      sendResponseTrailer(response);
+      request->send(response);
+    } else {
+      request->redirect("/");
+    }
   });
   server->on("/debug", HTTP_GET, [config](AsyncWebServerRequest *request){
     
@@ -488,20 +697,41 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
     sendMinCss(response);
     response->print(
     "button.r{"
-	    "background: #d43535;"
+      "background:#d43535;"
     "}"
     "button.r:hover{"
-	    "background: #931f1f;"
+      "background:#931f1f;"
     "}"
     "table{"
       "text-align:left;"
       "width:100%;"
+      "border-collapse:collapse;"
     "}"
-    "input{"
+    "td{"
+      "padding:8px;"
+      "border-bottom:1px solid #333;"
+    "}"
+    "input,select{"
       "width:100%;"
+      "padding:8px;"
+      "background:#333;"
+      "border:1px solid #555;"
+      "color:#faffff;"
+      "border-radius:0.3rem;"
+      "box-sizing:border-box;"
+    "}"
+    "input[type=checkbox]{"
+      "width:auto;"
+      "margin:0;"
+      "vertical-align:middle;"
+    "}"
+    "h3{"
+      "color:#1fa3ec;"
+      "border-bottom:2px solid #1fa3ec;"
+      "padding-bottom:10px;"
     "}"
     ".e{"
-      "color:red;"
+      "color:#d43535;"
     "}"
     "pre{"
       "text-align:left;"
@@ -519,37 +749,39 @@ void setupPages(AsyncWebServer *server, ModbusClientRTU *rtu, ModbusBridgeWiFi *
 void sendMinCss(AsyncResponseStream *response){
   response->print("body{"    
       "font-family:sans-serif;"
-	    "text-align: center;"
-      "background: #252525;"
-	    "color: #faffff;"
+      "text-align:center;"
+      "background:#252525;"
+      "color:#faffff;"
     "}"
     "#content{"
-	    "display: inline-block;"
-	    "min-width: 340px;"
+      "display:inline-block;"
+      "min-width:340px;"
+      "max-width:600px;"
     "}"
     "button{"
-	    "width: 100%;"
-	    "line-height: 2.4rem;"
-	    "background: #1fa3ec;"
-	    "border: 0;"
-	    "border-radius: 0.3rem;"
-	    "font-size: 1.2rem;"
-      "-webkit-transition-duration: 0.4s;"
-      "transition-duration: 0.4s;"
-	    "color: #faffff;"
+      "width:100%;"
+      "line-height:2.4rem;"
+      "background:#1fa3ec;"
+      "border:0;"
+      "border-radius:0.3rem;"
+      "font-size:1.2rem;"
+      "transition-duration:0.4s;"
+      "color:#faffff;"
+      "cursor:pointer;"
+      "margin:5px 0;"
     "}"
     "button:hover{"
-	    "background: #0e70a4;"
+      "background:#0e70a4;"
     "}");
 }
 
 void sendResponseHeader(AsyncResponseStream *response, const char *title, bool inlineStyle){
     response->print("<!DOCTYPE html>"
-      "<html lang=\"en\" class=\"\">"
+      "<html lang=\"en\">"
       "<head>"
       "<meta charset='utf-8'>"
       "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1,user-scalable=no\"/>");
-    response->printf("<title>ESP32 Modbus Gateway - %s</title>", title);
+    response->printf("<title>Modbus Gateway - %s</title>", title);
     if (inlineStyle){
       response->print("<style>");
       sendMinCss(response);
@@ -561,7 +793,7 @@ void sendResponseHeader(AsyncResponseStream *response, const char *title, bool i
     response->print(
       "</head>"
       "<body>"
-      "<h2>ESP32 Modbus Gateway</h2>");
+      "<h2>Modbus RTU to TCP Gateway</h2>");
     response->printf("<h3>%s</h3>", title);
     response->print("<div id=\"content\">");
 }
@@ -574,14 +806,13 @@ void sendButton(AsyncResponseStream *response, const char *title, const char *ac
     response->printf(
       "<form method=\"get\" action=\"%s\">"
         "<button class=\"%s\">%s</button>"
-      "</form>"
-      "<p></p>", action, css, title);
+      "</form>", action, css, title);
 }
 
 void sendTableRow(AsyncResponseStream *response, const char *name, String value){
     response->printf(
       "<tr>"
-        "<td>%s:</td>"
+        "<td><strong>%s</strong></td>"
         "<td>%s</td>"
       "</tr>", name, value.c_str());
 }
@@ -589,8 +820,8 @@ void sendTableRow(AsyncResponseStream *response, const char *name, String value)
 void sendTableRow(AsyncResponseStream *response, const char *name, uint32_t value){
     response->printf(
       "<tr>"
-        "<td>%s:</td>"
-        "<td>%d</td>"
+        "<td><strong>%s</strong></td>"
+        "<td>%u</td>"
       "</tr>", name, value);
 }
 

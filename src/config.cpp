@@ -10,6 +10,15 @@ Config::Config()
     ,_serialBaudRate(115200)
     ,_serialConfig(SERIAL_8N1)
     ,_webPassword("")
+    ,_bridgeMode(MODE_TCP_TO_RTU)
+    ,_tcpTargetHost("")
+    ,_tcpTargetPort(502)
+    ,_tcpTargetSlaveId(1)
+    ,_useStaticIP(false)
+    ,_staticIP("")
+    ,_staticGateway("")
+    ,_staticSubnet("255.255.255.0")
+    ,_staticDNS("")
 {}
 
 void Config::begin(Preferences *prefs)
@@ -23,6 +32,15 @@ void Config::begin(Preferences *prefs)
     _serialBaudRate = _prefs->getULong("serialBaudRate", _serialBaudRate);
     _serialConfig = _prefs->getULong("serialConfig", _serialConfig);
     _webPassword = _prefs->getString("webPassword", _webPassword);
+    _bridgeMode = _prefs->getUChar("bridgeMode", _bridgeMode);
+    _tcpTargetHost = _prefs->getString("tcpTargetHost", _tcpTargetHost);
+    _tcpTargetPort = _prefs->getUShort("tcpTargetPort", _tcpTargetPort);
+    _tcpTargetSlaveId = _prefs->getUChar("tcpTargetSlaveId", _tcpTargetSlaveId);
+    _useStaticIP = _prefs->getBool("useStaticIP", _useStaticIP);
+    _staticIP = _prefs->getString("staticIP", _staticIP);
+    _staticGateway = _prefs->getString("staticGateway", _staticGateway);
+    _staticSubnet = _prefs->getString("staticSubnet", _staticSubnet);
+    _staticDNS = _prefs->getString("staticDNS", _staticDNS);
 }
 
 uint16_t Config::getTcpPort(){
@@ -167,4 +185,94 @@ void Config::setWebPassword(String value){
     if (webpass == value) return;
     _webPassword = value;
     _prefs->putString("webPassword", _webPassword);
+}
+
+BridgeMode Config::getBridgeMode(){
+    return (BridgeMode)_bridgeMode;
+}
+
+void Config::setBridgeMode(BridgeMode value){
+    if (_bridgeMode == (uint8_t)value) return;
+    _bridgeMode = (uint8_t)value;
+    _prefs->putUChar("bridgeMode", _bridgeMode);
+}
+
+String Config::getTcpTargetHost(){
+    return _tcpTargetHost;
+}
+
+void Config::setTcpTargetHost(String value){
+    if (_tcpTargetHost == value) return;
+    _tcpTargetHost = value;
+    _prefs->putString("tcpTargetHost", _tcpTargetHost);
+}
+
+uint16_t Config::getTcpTargetPort(){
+    return _tcpTargetPort;
+}
+
+void Config::setTcpTargetPort(uint16_t value){
+    if (_tcpTargetPort == value) return;
+    _tcpTargetPort = value;
+    _prefs->putUShort("tcpTargetPort", _tcpTargetPort);
+}
+
+uint8_t Config::getTcpTargetSlaveId(){
+    return _tcpTargetSlaveId;
+}
+
+void Config::setTcpTargetSlaveId(uint8_t value){
+    if (_tcpTargetSlaveId == value) return;
+    _tcpTargetSlaveId = value;
+    _prefs->putUChar("tcpTargetSlaveId", _tcpTargetSlaveId);
+}
+
+bool Config::getUseStaticIP(){
+    return _useStaticIP;
+}
+
+void Config::setUseStaticIP(bool value){
+    if (_useStaticIP == value) return;
+    _useStaticIP = value;
+    _prefs->putBool("useStaticIP", _useStaticIP);
+}
+
+String Config::getStaticIP(){
+    return _staticIP;
+}
+
+void Config::setStaticIP(String value){
+    if (_staticIP == value) return;
+    _staticIP = value;
+    _prefs->putString("staticIP", _staticIP);
+}
+
+String Config::getStaticGateway(){
+    return _staticGateway;
+}
+
+void Config::setStaticGateway(String value){
+    if (_staticGateway == value) return;
+    _staticGateway = value;
+    _prefs->putString("staticGateway", _staticGateway);
+}
+
+String Config::getStaticSubnet(){
+    return _staticSubnet;
+}
+
+void Config::setStaticSubnet(String value){
+    if (_staticSubnet == value) return;
+    _staticSubnet = value;
+    _prefs->putString("staticSubnet", _staticSubnet);
+}
+
+String Config::getStaticDNS(){
+    return _staticDNS;
+}
+
+void Config::setStaticDNS(String value){
+    if (_staticDNS == value) return;
+    _staticDNS = value;
+    _prefs->putString("staticDNS", _staticDNS);
 }

@@ -6,6 +6,11 @@
     #define modbusSerial Serial2
     #define DEBUG
 
+    enum BridgeMode {
+        MODE_TCP_TO_RTU = 0,  // TCP clients access RTU devices (default)
+        MODE_RTU_TO_TCP = 1   // RTU master accesses TCP devices
+    };
+
     class Config{
         private:
             Preferences *_prefs;
@@ -17,6 +22,15 @@
             unsigned long _serialBaudRate;
             uint32_t _serialConfig;
             String _webPassword;
+            uint8_t _bridgeMode;
+            String _tcpTargetHost;
+            uint16_t _tcpTargetPort;
+            uint8_t _tcpTargetSlaveId;
+            bool _useStaticIP;
+            String _staticIP;
+            String _staticGateway;
+            String _staticSubnet;
+            String _staticDNS;
         public:
             Config();
             void begin(Preferences *prefs);
@@ -46,6 +60,24 @@
             void setSerialStopBits(uint8_t value);
             String getWebPassword();
             void setWebPassword(String value);
+            BridgeMode getBridgeMode();
+            void setBridgeMode(BridgeMode value);
+            String getTcpTargetHost();
+            void setTcpTargetHost(String value);
+            uint16_t getTcpTargetPort();
+            void setTcpTargetPort(uint16_t value);
+            uint8_t getTcpTargetSlaveId();
+            void setTcpTargetSlaveId(uint8_t value);
+            bool getUseStaticIP();
+            void setUseStaticIP(bool value);
+            String getStaticIP();
+            void setStaticIP(String value);
+            String getStaticGateway();
+            void setStaticGateway(String value);
+            String getStaticSubnet();
+            void setStaticSubnet(String value);
+            String getStaticDNS();
+            void setStaticDNS(String value);
     };
     #ifdef DEBUG
     #define dbg(x...) debugSerial.print(x);
